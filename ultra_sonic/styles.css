@@ -1,0 +1,129 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background-color: #050a15;
+    color: #e0f2fe;
+    font-family: 'Roboto', sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    overflow: hidden;
+}
+
+.dashboard {
+    background: rgba(16, 25, 45, 0.7);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(0, 255, 200, 0.2);
+    border-radius: 20px;
+    padding: 30px;
+    box-shadow: 0 0 40px rgba(0, 255, 200, 0.1), inset 0 0 20px rgba(0, 255, 200, 0.05);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 30px;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    padding-bottom: 20px;
+    border-bottom: 1px solid rgba(0, 255, 200, 0.2);
+}
+
+h1 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 24px;
+    color: #fff;
+    letter-spacing: 2px;
+}
+
+h1 span {
+    color: #00ffc8;
+}
+
+button {
+    background: linear-gradient(45deg, #00ffc8, #00b4ff);
+    border: none;
+    padding: 10px 20px;
+    border-radius: 8px;
+    color: #000;
+    font-weight: bold;
+    font-family: 'Orbitron', sans-serif;
+    cursor: pointer;
+    transition: transform 0.2s, box-shadow 0.2s;
+}
+
+button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(0, 255, 200, 0.4);
+}
+
+.radar-container {
+    position: relative;
+    width: 800px;
+    height: 400px;
+    background: radial-gradient(circle at 50% 100%, #0a192f 0%, #020c1b 100%);
+    border: 2px solid rgba(0, 255, 200, 0.3);
+    border-radius: 400px 400px 0 0;
+    overflow: hidden;
+    box-shadow: 0 0 30px rgba(0, 255, 200, 0.1);
+}
+
+#radarCanvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+}
+
+.radar-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: repeating-radial-gradient(
+        transparent,
+        transparent 38px,
+        rgba(0, 255, 200, 0.1) 40px
+    );
+    pointer-events: none;
+}
+
+.stats {
+    display: flex;
+    justify-content: center;
+    gap: 40px;
+    width: 100%;
+}
+
+.stat-box {
+    background: rgba(0, 20, 40, 0.5);
+    border: 1px solid rgba(0, 255, 200, 0.2);
+    padding: 15px 30px;
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 150px;
+}
+
+.label {
+    font-size: 12px;
+    text-transform: uppercase;
+    color: #8892b0;
+    letter-spacing: 1px;
+    margin-bottom: 5px;
+}
+
+.value {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 24px;
+    color: #00ffc8;
+}

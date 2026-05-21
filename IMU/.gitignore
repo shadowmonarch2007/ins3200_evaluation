@@ -1,0 +1,24 @@
+# STM32CubeIDE / Eclipse
+.settings/
+.project
+.cproject
+.mxproject
+Debug/
+Release/
+bin/
+obj/
+
+# BSL and other generated files
+*.elf
+*.hex
+*.bin
+*.map
+*.list
+*.o
+*.d
+*.su
+*.cyclo
+
+# OS generated files
+.DS_Store
+Thumbs.db

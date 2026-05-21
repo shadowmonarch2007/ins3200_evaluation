@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Instrutel IMU Dashboard - B12 Bomber</title>
+    <style>
+        :root {
+            --primary: #00f2fe;
+            --secondary: #4facfe;
+            --bg: #0f172a;
+            --card: #1e293b;
+            --text: #f8fafc;
+        }
+
+        body {
+            margin: 0;
+            font-family: 'Inter', system-ui, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        header {
+            padding: 1rem 2rem;
+            background: rgba(30, 41, 59, 0.8);
+            backdrop-filter: blur(10px);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            z-index: 10;
+        }
+
+        .logo {
+            font-size: 1.5rem;
+            font-weight: 800;
+            background: linear-gradient(to right, var(--primary), var(--secondary));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            letter-spacing: -0.05em;
+        }
+
+        .controls {
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+
+        button {
+            padding: 0.6rem 1.2rem;
+            border-radius: 8px;
+            border: none;
+            background: linear-gradient(135deg, var(--secondary) 0%, var(--primary) 100%);
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            box-shadow: 0 4px 15px rgba(0, 242, 254, 0.3);
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 242, 254, 0.4);
+        }
+
+        main {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 1fr 350px;
+            gap: 1.5rem;
+            padding: 1.5rem;
+        }
+
+        .visualizer-container {
+            background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+            border-radius: 24px;
+            position: relative;
+            overflow: hidden;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #three-canvas {
+            width: 100% !important;
+            height: 100% !important;
+        }
+
+        .overlay-info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            pointer-events: none;
+        }
+
+        .data-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .card {
+            background: var(--card);
+            padding: 1.25rem;
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+        }
+
+        h3 {
+            margin: 0 0 1rem 0;
+            font-size: 0.9rem;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--secondary);
+        }
+
+        .data-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 0.5rem;
+        }
+
+        .label {
+            color: #94a3b8;
+            font-size: 0.85rem;
+        }
+
+        .value {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 1.1rem;
+            color: var(--text);
+        }
+
+        .terminal {
+            flex: 1;
+            background: #000;
+            border-radius: 16px;
+            padding: 1rem;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            overflow-y: auto;
+            color: #10b981;
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 0.25rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            background: rgba(239, 68, 68, 0.2);
+            color: #ef4444;
+            font-weight: bold;
+        }
+
+        .status-badge.connected {
+            background: rgba(16, 185, 129, 0.2);
+            color: #10b981;
+        }
+
+        .nav-guide {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-size: 0.7rem;
+            color: #ccc;
+        }
+    </style>
+    <!-- Include Three.js and GLTFLoader from CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+</head>
+
+<body>
+    <header>
+        <div class="logo">INSTRUTEL <span
+                style="font-size: 0.7rem; color: #64748b; font-weight: 400; margin-left: 10px;">STEALTH EDITION</span>
+        </div>
+        <div class="controls">
+            <div id="status" class="status-badge">OFFLINE</div>
+            <button id="connectBtn">CONNECT DEVICE</button>
+        </div>
+    </header>
+
+    <main>
+        <div class="visualizer-container">
+            <div class="overlay-info">
+                <div style="font-size: 0.7rem; opacity: 0.5;">REAL-TIME 3D TELEMETRY</div>
+                <div style="font-size: 1.2rem; font-weight: bold; color: var(--primary);">B-2 STEALTH BOMBER</div>
+            </div>
+            <div id="three-container" style="width: 100%; height: 100%;"></div>
+            <div class="nav-guide">ROTATION: EULER NDOF MODE</div>
+        </div>
+
+        <div class="data-panel">
+            <div class="card">
+                <h3>Attitude (Euler)</h3>
+                <div class="data-row"><span class="label">Heading</span><span class="value" id="val-h">0.00°</span>
+                </div>
+                <div class="data-row"><span class="label">Roll</span><span class="value" id="val-r">0.00°</span></div>
+                <div class="data-row"><span class="label">Pitch</span><span class="value" id="val-p">0.00°</span></div>
+            </div>
+
+            <div class="card">
+                <h3>Gravity Vector</h3>
+                <div class="data-row"><span class="label">G-Force X</span><span class="value" id="val-gx">0.00</span>
+                </div>
+                <div class="data-row"><span class="label">G-Force Y</span><span class="value" id="val-gy">0.00</span>
+                </div>
+                <div class="data-row"><span class="label">G-Force Z</span><span class="value" id="val-gz">0.00</span>
+                </div>
+            </div>
+
+            <div class="terminal" id="terminal">
+                System initialized. Waiting for serial handshake...
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- THREE.JS INITIALIZATION ---
+        const container = document.getElementById('three-container');
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+
+        renderer.setSize(container.clientWidth, container.clientHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        container.appendChild(renderer.domElement);
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(5, 10, 7.5);
+        scene.add(directionalLight);
+
+        const pointLight = new THREE.PointLight(0x00f2fe, 1, 100);
+        pointLight.position.set(-5, -5, -5);
+        scene.add(pointLight);
+
+        // Grid helper for context
+        const grid = new THREE.GridHelper(20, 20, 0x4facfe, 0x1e293b);
+        grid.position.y = -2;
+        scene.add(grid);
+
+        // --- B-2 STEALTH BOMBER MODEL ---
+        let jetGroup = new THREE.Group();
+        scene.add(jetGroup);
+
+        // Fallback / Loading Model (Procedural B-2)
+        function createFallbackB2() {
+            const group = new THREE.Group();
+            const jetMaterial = new THREE.MeshPhongMaterial({ color: 0x1a1a1a, shininess: 50 });
+
+            const b2Shape = new THREE.Shape();
+            b2Shape.moveTo(0, 3.5); // Pointier front
+            b2Shape.lineTo(7, -1);
+            b2Shape.lineTo(7, -2);
+            b2Shape.lineTo(4, -0.5);
+            b2Shape.lineTo(3, -2.5);
+            b2Shape.lineTo(0, -1);
+            b2Shape.lineTo(-3, -2.5);
+            b2Shape.lineTo(-4, -0.5);
+            b2Shape.lineTo(-7, -2);
+            b2Shape.lineTo(-7, -1);
+            b2Shape.lineTo(0, 3.5);
+
+            const wingGeom = new THREE.ExtrudeGeometry(b2Shape, { depth: 0.3, bevelEnabled: true, bevelThickness: 0.1 });
+            const wing = new THREE.Mesh(wingGeom, jetMaterial);
+            wing.rotation.x = Math.PI / 2;
+            group.add(wing);
+
+
+
+
+            return group;
+        }
+
+        // Initialize with fallback
+        jetGroup.add(createFallbackB2());
+
+        // External Model Loader
+        const loader = new THREE.GLTFLoader();
+        function loadExternalModel(url) {
+            log("Attempting to load 3D model from Sketchfab source...");
+            loader.load(url, (gltf) => {
+                // Clear fallback
+                while (jetGroup.children.length > 0) jetGroup.remove(jetGroup.children[0]);
+
+                const model = gltf.scene;
+                // Auto-center and scale
+                const box = new THREE.Box3().setFromObject(model);
+                const size = box.getSize(new THREE.Vector3());
+                const maxDim = Math.max(size.x, size.y, size.z);
+                const scale = 10 / maxDim;
+                model.scale.set(scale, scale, scale);
+
+                // Adjust orientation if needed (B-2 models often face +Z or -Z)
+                model.rotation.y = Math.PI;
+
+                jetGroup.add(model);
+                log("External 3D model loaded successfully!");
+            },
+                (xhr) => {
+                    const percent = (xhr.loaded / xhr.total * 100);
+                    if (percent < 100) log(`Loading model: ${percent.toFixed(0)}%`);
+                },
+                (error) => {
+                    log("Note: To use the Sketchfab model, download the .glb file and place it in the project folder.");
+                });
+        }
+
+        // To use the specific Sketchfab model:
+        // 1. Download the B-2 Spirit GLB from the link
+        // 2. Rename it to 'b2_spirit.glb'
+        // 3. The line below will load it if you run via a local server
+        // loadExternalModel('b2_spirit.glb');
+
+        camera.position.set(5, 5, 10);
+        camera.lookAt(0, 0, 0);
+
+        // Animation loop
+        function animate() {
+            requestAnimationFrame(animate);
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        });
+
+        // --- SERIAL COMMUNICATION ---
+        const connectBtn = document.getElementById('connectBtn');
+        const statusBadge = document.getElementById('status');
+        const terminal = document.getElementById('terminal');
+
+        let port;
+        let reader;
+
+        function log(msg) {
+            const line = document.createElement('div');
+            line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            terminal.appendChild(line);
+            terminal.scrollTop = terminal.scrollHeight;
+            if (terminal.childNodes.length > 100) terminal.removeChild(terminal.firstChild);
+        }
+
+        connectBtn.addEventListener('click', async () => {
+            if (port) {
+                // Handle disconnect logic if needed, but for now we just toggle
+                location.reload();
+                return;
+            }
+
+            try {
+                port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 115200 });
+
+                statusBadge.textContent = 'ONLINE';
+                statusBadge.classList.add('connected');
+                connectBtn.textContent = 'DISCONNECT';
+                log('Connection established with STM32.');
+
+                const textDecoder = new TextDecoderStream();
+                const readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
+                reader = textDecoder.readable.getReader();
+
+                let buffer = '';
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+
+                    buffer += value;
+                    let lines = buffer.split('\r\n');
+                    buffer = lines.pop();
+
+                    for (let line of lines) {
+                        if (line.trim()) {
+                            parseData(line);
+                        }
+                    }
+                }
+            } catch (err) {
+                log('CRITICAL ERROR: ' + err);
+                statusBadge.textContent = 'ERROR';
+                statusBadge.style.background = 'rgba(239, 68, 68, 0.4)';
+            }
+        });
+
+        function parseData(line) {
+            try {
+                // CALIB Sys:0 G:3 A:1 M:2 | H:120.45 R:-5.20 P:12.30
+                // H:120.45 R:-5.20 P:12.30 | GravX:0.02 Y:0.45 Z:9.81
+
+                if (line.includes('H:')) {
+                    const hMatch = line.match(/H:(-?\d+\.\d+)/);
+                    const rMatch = line.match(/R:(-?\d+\.\d+)/);
+                    const pMatch = line.match(/P:(-?\d+\.\d+)/);
+
+                    if (hMatch && rMatch && pMatch) {
+                        const h = parseFloat(hMatch[1]);
+                        const r = parseFloat(rMatch[1]);
+                        const p = parseFloat(pMatch[1]);
+
+                        document.getElementById('val-h').textContent = h.toFixed(2) + '°';
+                        document.getElementById('val-r').textContent = r.toFixed(2) + '°';
+                        document.getElementById('val-p').textContent = p.toFixed(2) + '°';
+
+                        // UPDATE THREE.JS ROTATION
+                        // Three.js Euler default is 'XYZ'
+                        // Heading (h) -> Rotation around Y axis
+                        // Pitch (p)   -> Rotation around X axis
+                        // Roll (r)    -> Rotation around Z axis
+                        // We convert degrees to radians: deg * (Math.PI / 180)
+
+                        const toRad = Math.PI / 180;
+                        jetGroup.rotation.set(-p * toRad, -h * toRad, r * toRad, 'YXZ');
+                    }
+                }
+
+                if (line.includes('GravX:')) {
+                    const gx = parseFloat(line.match(/GravX:(-?\d+\.\d+)/)[1]);
+                    const gy = parseFloat(line.match(/Y:(-?\d+\.\d+)/)[1]);
+                    const gz = parseFloat(line.match(/Z:(-?\d+\.\d+)/)[1]);
+
+                    document.getElementById('val-gx').textContent = gx.toFixed(2);
+                    document.getElementById('val-gy').textContent = gy.toFixed(2);
+                    document.getElementById('val-gz').textContent = gz.toFixed(2);
+                }
+            } catch (e) {
+                // Silent catch for partial lines
+            }
+        }
+    </script>
+</body>
+
+</html>
