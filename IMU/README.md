@@ -1,4 +1,4 @@
-# Instrutel IMU Monitoring System 🚀
+# Instrutel IMU Monitoring System 
 
 ![STM32](https://img.shields.io/badge/STM32-F407VGT6-blue.svg)
 ![Sensor](https://img.shields.io/badge/Sensor-BNO055-green.svg)
@@ -8,7 +8,7 @@ A professional-grade firmware and visualization system for the **BNO055 9-Axis A
 
 ---
 
-## 🛠 Hardware Configuration
+##  Hardware Configuration
 
 ### Components
 *   **Microcontroller:** STM32F407VGT6 (Discovery or custom board).
@@ -26,7 +26,7 @@ A professional-grade firmware and visualization system for the **BNO055 9-Axis A
 
 ---
 
-## 🏗 Project Architecture
+##  Project Architecture
 
 The firmware is designed for modularity and efficiency:
 *   `Core/Src/main.c`: Primary application logic and USB transmission.
@@ -38,7 +38,7 @@ The system monitors the BNO055's internal calibration status. Once the system re
 
 ---
 
-## 🚀 How to Run
+##  How to Run
 
 ### 1. Build & Flash
 1.  Open the project in **STM32CubeIDE**.
@@ -95,7 +95,7 @@ The system output is optimized for both human readability and machine parsing:
 
 ---
 
-## 🧭 Calibration Guide
+##  Calibration Guide
 To achieve 100% accuracy, follow these steps when the device starts:
 1.  **Gyroscope:** Place the device on a flat, stable surface for 2-3 seconds.
 2.  **Magnetometer:** Move the device in a "figure-8" motion in the air.
@@ -103,7 +103,7 @@ To achieve 100% accuracy, follow these steps when the device starts:
 
 ---
 
-## 🌐 Web Dashboard (Optional)
+##  Web Dashboard (Optional)
 This project is compatible with the **Instrutel IMU Dashboard**. To use it:
 1.  Open Chrome or Edge.
 2.  Open `dashboard.html` from this repository.
@@ -112,4 +112,4 @@ This project is compatible with the **Instrutel IMU Dashboard**. To use it:
 
 ---
 
-Developed with ❤️ by **Tharun Kanna**
+Developed by **Tharun Kanna**
