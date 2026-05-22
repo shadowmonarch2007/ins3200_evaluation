@@ -16,14 +16,12 @@ extern "C" {
 #include "main.h"
 
 /* ─── LoRa RF parameters ─────────────────────────────────────────────────── */
-/* EU868 centre frequency — change to 915000000 for US / AU */
-#define LORA_RF_FREQUENCY          868000000U   /* Hz          */
-#define LORA_TX_OUTPUT_POWER       14           /* dBm  (max 22) */
+/* Frequency and power will be configured dynamically */
 /* These are now imported from pingpong.h */
 #include "pingpong.h"
 
 /* ─── Payload ────────────────────────────────────────────────────────────── */
-#define PINGPONG_BUFFER_SIZE       4            /* "PING" / "PONG" */
+#define PINGPONG_BUFFER_SIZE       64           /* custom packet format      */
 
 /* ─── Timeout ────────────────────────────────────────────────────────────── */
 #define TX_TIMEOUT_VALUE           3000U        /* ms            */
@@ -45,16 +43,25 @@ extern SUBGHZ_HandleTypeDef     hsubghz;
 
 /* ─── API ────────────────────────────────────────────────────────────────── */
 void Radio_Init(void);
+void Radio_Config(void);
 void Radio_SetChannel(uint32_t freq);
 void Radio_SetTxConfig(void);
 void Radio_SetRxConfig(void);
 void Radio_Send(uint8_t *buffer, uint8_t size);
 void Radio_Rx(uint32_t timeout);
 void Radio_Sleep(void);
+void Radio_ApplyMode(uint8_t mode);
 
 /* Last received packet info */
 int16_t  Radio_GetLastRssi(void);
 int8_t   Radio_GetLastSnr(void);
+
+/* Current RF config getters */
+uint32_t Radio_GetCurrentFreq(void);
+uint8_t  Radio_GetCurrentSf(void);
+uint8_t  Radio_GetCurrentBw(void);
+uint8_t  Radio_GetCurrentCr(void);
+int8_t   Radio_GetCurrentTxPow(void);
 
 #ifdef __cplusplus
 }

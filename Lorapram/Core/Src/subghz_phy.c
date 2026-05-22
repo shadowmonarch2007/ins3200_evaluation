@@ -267,6 +267,7 @@ void Radio_SetChannel(uint32_t freq)
 
 void Radio_SetTxConfig(void)
 {
+    SubGHz_SetStandby(0); /* Must enter standby before changing packet params */
     SubGHz_SetPacketType(PACKET_TYPE_LORA);
     uint8_t ldro = ((current_sf >= 11) && (current_bw == 4)) ? 1 : 0;
     SubGHz_SetModulationParams(current_sf,

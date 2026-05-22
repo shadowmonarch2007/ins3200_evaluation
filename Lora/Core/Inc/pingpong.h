@@ -21,12 +21,9 @@ extern "C" {
  * below) for the board that sends PING first.
  * Leave undefined (or comment out) for the board that replies with PONG.
  */
-/* #define MASTER_BOARD */
+/* #define MASTER_BOARD */   /* Controlled via compiler -DMASTER_BOARD flag only */
 
-/* SX126x / STM32WL Bandwidths: 4=125kHz, 5=250kHz, 6=500kHz */
-#define LORA_BANDWIDTH             4         /* 4: 125 kHz  */
-#define LORA_SPREADING_FACTOR      7         /* SF7         */
-#define LORA_CODINGRATE            1         /* 4/5         */
+/* ─── LoRa Settings (Defaults moved to subghz_phy.c) ─────────────────────── */
 #define LORA_PREAMBLE_LENGTH       8         /* Same for Tx and Rx */
 #define LORA_FIX_LENGTH_PAYLOAD    0         /* Variable    */
 #define LORA_IQ_INVERSION          0         /* False       */

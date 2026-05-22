@@ -31,6 +31,13 @@ volatile Radio_States_t  RadioState = RADIO_LOWPOWER;
 static int16_t  LastRssi = 0;
 static int8_t   LastSnr  = 0;
 
+/* Current RF Configuration */
+static uint32_t current_freq = 865000000U;
+static uint8_t  current_sf = 9;
+static uint8_t  current_bw = 4; // 125 kHz
+static uint8_t  current_cr = 1; // 4/5
+static int8_t   current_tx_pow = 14;
+
 /* ─── SX126x opcodes ─────────────────────────────────────────────────────── */
 #define RADIO_SET_SLEEP              0x84U
 #define RADIO_SET_STANDBY            0x80U
@@ -183,14 +190,8 @@ static void SubGHz_CalibrateImage(uint32_t freq)
 
 /* ─── Public API ─────────────────────────────────────────────────────────── */
 
-void Radio_Init(void)
+void Radio_Config(void)
 {
-    /* Initialise HAL SUBGHZ peripheral */
-    hsubghz.Init.BaudratePrescaler = SUBGHZSPI_BAUDRATEPRESCALER_8;
-    if (HAL_SUBGHZ_Init(&hsubghz) != HAL_OK) {
-        Error_Handler();
-    }
-
     /* Standby using RC13M */
     SubGHz_SetStandby(0);
 
@@ -202,10 +203,10 @@ void Radio_Init(void)
     SubGHz_SetPacketType(PACKET_TYPE_LORA);
 
     /* Calibrate image for the chosen band */
-    SubGHz_CalibrateImage(LORA_RF_FREQUENCY);
+    SubGHz_CalibrateImage(current_freq);
 
     /* RF frequency */
-    SubGHz_SetRfFrequency(LORA_RF_FREQUENCY);
+    SubGHz_SetRfFrequency(current_freq);
 
     /* PA config for HP PA (Wio-E5 / LoRa-E5 uses HP path exclusively) */
     /* paDutyCycle=0x04, hpMax=0x07, deviceSel=0x00 (HP PA), paLut=0x01 */
@@ -216,7 +217,7 @@ void Radio_Init(void)
     SubGHz_WriteRegister(0x0741, 0x44);
 
     /* Tx parameters: power, ramp time 200 µs */
-    SubGHz_SetTxParams((int8_t)LORA_TX_OUTPUT_POWER, 0x04);
+    SubGHz_SetTxParams(current_tx_pow, 0x04);
 
     /* OCP (over-current protection) — 140 mA for HP PA */
     SubGHz_WriteRegister(REG_OCP, 0x38);
@@ -229,10 +230,10 @@ void Radio_Init(void)
     SubGHz_SetBufferBaseAddress(0x00, 0x00);
 
     /* Modulation params: SF, BW, CR, LowDataRateOptimize */
-    uint8_t ldro = ((LORA_SPREADING_FACTOR >= 11) && (LORA_BANDWIDTH == 0)) ? 1 : 0;
-    SubGHz_SetModulationParams((uint8_t)LORA_SPREADING_FACTOR,
-                                (uint8_t)LORA_BANDWIDTH,
-                                (uint8_t)LORA_CODINGRATE,
+    uint8_t ldro = ((current_sf >= 11) && (current_bw == 4)) ? 1 : 0;
+    SubGHz_SetModulationParams(current_sf,
+                                current_bw,
+                                current_cr,
                                 ldro);
 
     /* Packet params: preamble, header type, payload, CRC, IQ */
@@ -248,6 +249,17 @@ void Radio_Init(void)
     RadioState = RADIO_LOWPOWER;
 }
 
+void Radio_Init(void)
+{
+    /* Initialise HAL SUBGHZ peripheral */
+    hsubghz.Init.BaudratePrescaler = SUBGHZSPI_BAUDRATEPRESCALER_8;
+    if (HAL_SUBGHZ_Init(&hsubghz) != HAL_OK) {
+        Error_Handler();
+    }
+
+    Radio_Config();
+}
+
 void Radio_SetChannel(uint32_t freq)
 {
     SubGHz_SetRfFrequency(freq);
@@ -256,10 +268,10 @@ void Radio_SetChannel(uint32_t freq)
 void Radio_SetTxConfig(void)
 {
     SubGHz_SetPacketType(PACKET_TYPE_LORA);
-    uint8_t ldro = ((LORA_SPREADING_FACTOR >= 11) && (LORA_BANDWIDTH == 0)) ? 1 : 0;
-    SubGHz_SetModulationParams((uint8_t)LORA_SPREADING_FACTOR,
-                                (uint8_t)LORA_BANDWIDTH,
-                                (uint8_t)LORA_CODINGRATE,
+    uint8_t ldro = ((current_sf >= 11) && (current_bw == 4)) ? 1 : 0;
+    SubGHz_SetModulationParams(current_sf,
+                                current_bw,
+                                current_cr,
                                 ldro);
     SubGHz_SetPacketParams((uint16_t)LORA_PREAMBLE_LENGTH,
                             (uint8_t)LORA_FIX_LENGTH_PAYLOAD,
@@ -330,8 +342,77 @@ void Radio_Sleep(void)
     HAL_SUBGHZ_ExecSetCmd(&hsubghz, RADIO_SET_SLEEP, &sleepConfig, 1);
 }
 
-int16_t Radio_GetLastRssi(void)  { return LastRssi; }
-int8_t  Radio_GetLastSnr(void)   { return LastSnr;  }
+void Radio_ApplyMode(uint8_t mode)
+{
+    /* Do not sleep, just switch state */
+    SubGHz_SetStandby(0);
+
+    switch(mode) {
+        case 1: /* Ultra Long Range */
+            current_freq = 865000000U;
+            current_sf = 12;
+            current_bw = 4; /* 125 kHz */
+            current_cr = 4; /* 4/8 */
+            current_tx_pow = 20;
+            break;
+        case 2: /* Fast Data */
+            current_freq = 865000000U;
+            current_sf = 7;
+            current_bw = 6; /* 500 kHz */
+            current_cr = 1; /* 4/5 */
+            current_tx_pow = 14;
+            break;
+        case 3: /* Balanced General Mode */
+            current_freq = 865000000U;
+            current_sf = 9;
+            current_bw = 4; /* 125 kHz */
+            current_cr = 1; /* 4/5 */
+            current_tx_pow = 14;
+            break;
+        case 4: /* Indoor Penetration Mode */
+            current_freq = 865000000U;
+            current_sf = 11;
+            current_bw = 4; /* 125 kHz */
+            current_cr = 3; /* 4/7 */
+            current_tx_pow = 14;
+            break;
+        case 5: /* Low Power Battery Mode */
+            current_freq = 865000000U;
+            current_sf = 7;
+            current_bw = 4; /* 125 kHz */
+            current_cr = 1; /* 4/5 */
+            current_tx_pow = 2;
+            break;
+        case 6: /* High Noise Environment */
+            current_freq = 865000000U;
+            current_sf = 10;
+            current_bw = 4; /* 125 kHz */
+            current_cr = 4; /* 4/8 */
+            current_tx_pow = 14;
+            break;
+        case 7: /* Sensor Streaming Mode */
+            current_freq = 865000000U;
+            current_sf = 8;
+            current_bw = 5; /* 250 kHz */
+            current_cr = 1; /* 4/5 */
+            current_tx_pow = 14;
+            break;
+        default:
+            return;
+    }
+    
+    /* Re-apply entire radio configuration to ensure all params correctly set */
+    Radio_Config();
+}
+
+int16_t Radio_GetLastRssi(void)      { return LastRssi;      }
+int8_t  Radio_GetLastSnr(void)       { return LastSnr;       }
+
+uint32_t Radio_GetCurrentFreq(void)  { return current_freq;  }
+uint8_t  Radio_GetCurrentSf(void)    { return current_sf;    }
+uint8_t  Radio_GetCurrentBw(void)    { return current_bw;    }
+uint8_t  Radio_GetCurrentCr(void)    { return current_cr;    }
+int8_t   Radio_GetCurrentTxPow(void) { return current_tx_pow; }
 
 /* ─── HAL SUBGHZ Interrupt Callbacks ────────────────────────────────────── */
 /*

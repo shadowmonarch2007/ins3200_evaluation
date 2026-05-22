@@ -58,7 +58,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART6_UART_Init(void);
 /* USER CODE BEGIN PFP */
-
+void Process_Command(char *cmd);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -105,50 +105,15 @@ int main(void)
   extern volatile uint32_t cdc_rx_tail;
   #define CDC_RX_RING_SZ  256U
 
-  /* Banner string (plain ASCII) */
-  static const char banner[] =
-      "\r\n"
-      "+----------------------------------------------+\r\n"
-      "|   STM32F407  <->  LoRa-E5  Control Bridge   |\r\n"
-      "|   USART6 @ 115200  |  USB-CDC terminal       |\r\n"
-      "+----------------------------------------------+\r\n"
-      "|  Commands:                                   |\r\n"
-      "|   1-7       Switch LoRa mode                 |\r\n"
-      "|             1=UltraLongRange  2=FastData      |\r\n"
-      "|             3=Balanced        4=Indoor        |\r\n"
-      "|             5=LowPower        6=HighNoise     |\r\n"
-      "|             7=SensorStream                   |\r\n"
-      "|   mode <n>  Same as 1-7                      |\r\n"
-      "|   cfg       Pause PingPong (config mode)     |\r\n"
-      "|   start     Resume PingPong                  |\r\n"
-      "|   stop      Halt PingPong                    |\r\n"
-      "|   status    Print radio parameters           |\r\n"
-      "|   help / ?  This help                        |\r\n"
-      "+----------------------------------------------+\r\n"
-      "> ";
-
   /* Command accumulator */
   static char     cmd_buf[64];
   static uint32_t cmd_idx  = 0;
-  static uint8_t  got_cmd  = 0;    /* set after first valid command */
-
-  /* Periodic banner timer */
-  static uint32_t banner_tick = 0;
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    /* ── Periodic banner until first command ──────────────────────── */
-    if (!got_cmd && (HAL_GetTick() - banner_tick >= 3000U))
-    {
-        banner_tick = HAL_GetTick();
-        CDC_Transmit_FS((uint8_t*)banner, (uint16_t)strlen(banner));
-        /* Clear any junk that accumulated (e.g. minicom echoing the banner) */
-        cmd_idx = 0;
-        memset(cmd_buf, 0, sizeof(cmd_buf));
-    }
 
     /* ── Drain CDC RX ring buffer (filled by USB ISR) ─────────────── */
     while (cdc_rx_tail != cdc_rx_head)
@@ -156,7 +121,7 @@ int main(void)
         char c = (char)cdc_rx_ring[cdc_rx_tail];
         cdc_rx_tail = (cdc_rx_tail + 1U) % CDC_RX_RING_SZ;
 
-        /* Echo character back */
+        /* Echo character back so the user can see what they type */
         uint8_t ec = (uint8_t)c;
         CDC_Transmit_FS(&ec, 1);
         HAL_Delay(1); /* yield for TX to complete */
@@ -167,14 +132,9 @@ int main(void)
             {
                 cmd_buf[cmd_idx] = '\0';
                 cmd_idx = 0;
-                got_cmd = 1;
-                CDC_Transmit_FS((uint8_t*)"\r\n", 2);
+                CDC_Transmit_FS((uint8_t*)"\n", 1);
                 HAL_Delay(1);
                 Process_Command(cmd_buf);
-            }
-            else
-            {
-                CDC_Transmit_FS((uint8_t*)"\r\n> ", 4);
             }
         }
         else if (c == '\b' || c == 127) /* backspace */
@@ -200,27 +160,7 @@ int main(void)
         }
     }
 
-    /* ── USART6 RX polling: relay LoRa-E5 output → USB CDC ────────── */
-    USART_TypeDef *uart6 = huart6.Instance;
-    uint32_t sr = uart6->SR;
-
-    if (sr & USART_SR_ORE)
-    {
-        volatile uint32_t dummy = uart6->SR;
-        dummy = uart6->DR;
-        (void)dummy;
-    }
-
-    if (sr & USART_SR_RXNE)
-    {
-        uint8_t rx_byte = (uint8_t)(uart6->DR & 0xFF);
-        uint32_t next_head = (lora_rx_head + 1U) % LORA_RX_BUF_SIZE;
-        if (next_head != lora_rx_tail)
-        {
-            lora_rx_buf[lora_rx_head] = rx_byte;
-            lora_rx_head = next_head;
-        }
-    }
+    /* ── USART6 RX is now handled via Interrupt (USART6_IRQHandler) ─ */
 
     /* ── Flush LoRa RX ring → USB CDC in bursts ───────────────────── */
     if (lora_rx_tail != lora_rx_head)
@@ -258,15 +198,14 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.HSEState = RCC_HSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  RCC_OscInitStruct.PLL.PLLM = 16;
-  RCC_OscInitStruct.PLL.PLLN = 192;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+  RCC_OscInitStruct.PLL.PLLM = 8;
+  RCC_OscInitStruct.PLL.PLLN = 336;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = 4;
+  RCC_OscInitStruct.PLL.PLLQ = 7;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -274,20 +213,19 @@ void SystemClock_Config(void)
 
   /** Initializes the CPU, AHB and APB buses clocks
   */
-  /* SYSCLK = PLLCLK = 96 MHz
-   * APB1   = HCLK/2  = 48 MHz  (max 42 MHz — use DIV2)
-   * APB2   = HCLK/1  = 96 MHz
-   * PLLQ   = 4       → USB FS clock = 16/16*192/4 = 48 MHz ✓
-   * Flash latency 3 required for HCLK up to 100 MHz @ VCC 3.3 V
+  /* SYSCLK = PLLCLK = 168 MHz
+   * APB1   = HCLK/4  = 42 MHz
+   * APB2   = HCLK/2  = 84 MHz
+   * PLLQ   = 7       → USB FS clock = 8/8*336/7 = 48 MHz ✓
    */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK
                               | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource    = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider   = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider  = RCC_HCLK_DIV2;
-  RCC_ClkInitStruct.APB2CLKDivider  = RCC_HCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider  = RCC_HCLK_DIV4;
+  RCC_ClkInitStruct.APB2CLKDivider  = RCC_HCLK_DIV2;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_3) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_5) != HAL_OK)
   {
     Error_Handler();
   }
@@ -321,7 +259,10 @@ static void MX_USART6_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART6_Init 2 */
-
+  /* Enable RXNE interrupt for LoRa-E5 reception to prevent overruns */
+  __HAL_UART_ENABLE_IT(&huart6, UART_IT_RXNE);
+  HAL_NVIC_SetPriority(USART6_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(USART6_IRQn);
   /* USER CODE END USART6_Init 2 */
 
 }
@@ -347,6 +288,32 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+/**
+ * @brief USART6 Interrupt Handler
+ */
+void USART6_IRQHandler(void)
+{
+    USART_TypeDef *uart6 = huart6.Instance;
+    uint32_t sr = uart6->SR;
+
+    if (sr & USART_SR_ORE)
+    {
+        volatile uint32_t dummy = uart6->SR;
+        dummy = uart6->DR;
+        (void)dummy;
+    }
+
+    if (sr & USART_SR_RXNE)
+    {
+        uint8_t rx_byte = (uint8_t)(uart6->DR & 0xFF);
+        uint32_t next_head = (lora_rx_head + 1U) % LORA_RX_BUF_SIZE;
+        if (next_head != lora_rx_tail)
+        {
+            lora_rx_buf[lora_rx_head] = rx_byte;
+            lora_rx_head = next_head;
+        }
+    }
+}
 
 /**
  * @brief  Send a raw string over USART6 to the LoRa-E5.
@@ -375,9 +342,6 @@ static void LORA_SendStr(const char *s)
  */
 void Process_Command(char *cmd)
 {
-    extern uint8_t CDC_Transmit_FS(uint8_t* Buf, uint16_t Len);
-    static char reply[512];
-
     /* ── Trim trailing CR/LF/spaces ──────────────────────────────────── */
     uint32_t len = strlen(cmd);
     while (len > 0 &&
@@ -389,44 +353,23 @@ void Process_Command(char *cmd)
     char *t = cmd;
     while (*t == ' ') { t++; len--; }
 
-    if (len == 0) { CDC_Transmit_FS((uint8_t*)"> ", 2); return; }
+    if (len == 0) { return; }
 
-    /* ── Mode shortcut: single digit '1'–'7' ─────────────────────────── */
-    if (len == 1 && t[0] >= '1' && t[0] <= '7')
+    /* ── Mode shortcut: single digit '1'–'8' ─────────────────────────── */
+    if (len == 1 && t[0] >= '1' && t[0] <= '8')
     {
-        static const char *mode_names[] = {
-            "", "Ultra Long Range", "Fast Data",
-            "Balanced General", "Indoor Penetration",
-            "Low Power Battery", "High Noise Environment",
-            "Sensor Streaming"
-        };
-        uint8_t m = (uint8_t)(t[0] - '0');
-        HAL_StatusTypeDef st = HAL_UART_Transmit(&huart6, (uint8_t*)&t[0], 1, 100);
         uint8_t nl[2] = {'\r', '\n'};
+        HAL_UART_Transmit(&huart6, (uint8_t*)&t[0], 1, 100);
         HAL_UART_Transmit(&huart6, nl, 2, 50);
-
-        if (st != HAL_OK)
-        {
-            snprintf(reply, sizeof(reply),
-                "\r\n[F407] ERROR: UART6 Transmit failed (status %d)\r\n> ", st);
-        }
-        else
-        {
-            snprintf(reply, sizeof(reply),
-                "\r\n[F407] Mode %d (%s) sent to LoRa-E5\r\n> ",
-                m, mode_names[m]);
-        }
-        CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
         return;
     }
 
     /* ── mode <n> ─────────────────────────────────────────────────────── */
-    if (strncmp(t, "mode ", 5) == 0 && t[5] >= '1' && t[5] <= '7')
+    if (strncmp(t, "mode ", 5) == 0 && t[5] >= '1' && t[5] <= '8')
     {
+        uint8_t nl[2] = {'\r', '\n'};
         HAL_UART_Transmit(&huart6, (uint8_t*)&t[5], 1, 100);
-        snprintf(reply, sizeof(reply),
-            "\r\n[F407] Mode %c sent to LoRa-E5\r\n> ", t[5]);
-        CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
+        HAL_UART_Transmit(&huart6, nl, 2, 50);
         return;
     }
 
@@ -434,9 +377,6 @@ void Process_Command(char *cmd)
     if (strcmp(t, "cfg") == 0)
     {
         LORA_SendStr("CFG");
-        snprintf(reply, sizeof(reply),
-            "\r\n[F407] CFG sent — LoRa-E5 entering config mode\r\n> ");
-        CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
         return;
     }
 
@@ -444,9 +384,6 @@ void Process_Command(char *cmd)
     if (strcmp(t, "start") == 0)
     {
         LORA_SendStr("START");
-        snprintf(reply, sizeof(reply),
-            "\r\n[F407] START sent — LoRa-E5 resuming PingPong\r\n> ");
-        CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
         return;
     }
 
@@ -454,9 +391,6 @@ void Process_Command(char *cmd)
     if (strcmp(t, "stop") == 0)
     {
         LORA_SendStr("STOP");
-        snprintf(reply, sizeof(reply),
-            "\r\n[F407] STOP sent — LoRa-E5 halting PingPong\r\n> ");
-        CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
         return;
     }
 
@@ -464,9 +398,6 @@ void Process_Command(char *cmd)
     if (strcmp(t, "status") == 0)
     {
         LORA_SendStr("STATUS");
-        snprintf(reply, sizeof(reply),
-            "\r\n[F407] STATUS request sent to LoRa-E5\r\n> ");
-        CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
         return;
     }
 
@@ -475,35 +406,40 @@ void Process_Command(char *cmd)
     {
         const char *payload = t + 5;
         HAL_UART_Transmit(&huart6, (uint8_t*)payload, (uint16_t)strlen(payload), 200);
-        snprintf(reply, sizeof(reply),
-            "\r\n[F407] Raw payload sent: %s\r\n> ", payload);
-        CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
         return;
     }
 
-    /* ── help / ? ────────────────────────────────────────────────────── */
+    /* ── baud <rate>  →  change USART6 baud rate dynamically ─────────── */
+    if (strncmp(t, "baud ", 5) == 0)
+    {
+        uint32_t new_baud = 0;
+        const char *p = t + 5;
+        while (*p >= '0' && *p <= '9') {
+            new_baud = new_baud * 10 + (*p - '0');
+            p++;
+        }
+        if (new_baud > 0) {
+            HAL_UART_DeInit(&huart6);
+            huart6.Init.BaudRate = new_baud;
+            HAL_UART_Init(&huart6);
+            
+            extern uint8_t CDC_Transmit_FS(uint8_t* Buf, uint16_t Len);
+            static char msg[64];
+            snprintf(msg, sizeof(msg), "\r\n[F407] UART6 Baud rate changed to %lu\r\n", new_baud);
+            CDC_Transmit_FS((uint8_t*)msg, (uint16_t)strlen(msg));
+        }
+        return;
+    }
+
+    /* ── help / ? → forward to LoRa-E5 ──────────────────────────────── */
     if (strcmp(t, "help") == 0 || strcmp(t, "?") == 0)
     {
-        snprintf(reply, sizeof(reply),
-            "\r\nCommands:\r\n"
-            "  1-7        Switch LoRa mode (1=ULR, 2=Fast, 3=Balanced,\r\n"
-            "             4=Indoor, 5=LowPwr, 6=HiNoise, 7=Streaming)\r\n"
-            "  mode <n>   Same as above\r\n"
-            "  cfg        Put LoRa-E5 into config/standby (stops PingPong)\r\n"
-            "  start      Resume PingPong after cfg\r\n"
-            "  stop       Halt PingPong (radio goes idle)\r\n"
-            "  status     Print current radio parameters from LoRa-E5\r\n"
-            "  lora <x>   Forward raw string to LoRa-E5 UART\r\n"
-            "  help / ?   This message\r\n"
-            "> ");
-        CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
+        LORA_SendStr("HELP");
         return;
     }
 
-    /* ── Unknown ─────────────────────────────────────────────────────── */
-    snprintf(reply, sizeof(reply),
-        "\r\n[F407] Unknown command: '%s' (type help)\r\n> ", t);
-    CDC_Transmit_FS((uint8_t*)reply, (uint16_t)strlen(reply));
+    /* ── Unknown: silently forward to LoRa-E5 as-is ─────────────────── */
+    LORA_SendStr(t);
 }
 /* USER CODE END 4 */
 

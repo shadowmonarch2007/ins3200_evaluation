@@ -36,12 +36,12 @@
 /* ─── UART handle for debug output ──────────────────────────────────────── */
 UART_HandleTypeDef huart1;  /* USART1 for debug output */
 
-/* ─── Payload strings ────────────────────────────────────────────────────── */
-static const uint8_t PingMsg[] = { 'P', 'I', 'N', 'G' };
-static const uint8_t PongMsg[] = { 'P', 'O', 'N', 'G' };
+/* ─── Tx packet buffer ───────────────────────────────────────────────────── */
+static uint8_t TxPacket[PINGPONG_BUFFER_SIZE];
+static uint8_t TxLen;
 
 /* ─── Rx buffer ──────────────────────────────────────────────────────────── */
-static uint8_t RxBuffer[PINGPONG_BUFFER_SIZE + 1]; /* +1 for safety */
+static uint8_t RxBuffer[PINGPONG_BUFFER_SIZE + 1]; /* +1 for NUL terminator */
 static uint8_t RxSize;
 
 /* ─── Internal state ─────────────────────────────────────────────────────── */
@@ -53,6 +53,15 @@ typedef enum {
 } AppState_t;
 
 static AppState_t AppState = APP_IDLE;
+
+/* ─── Config mode flag ───────────────────────────────────────────────────── */
+/* When set, PingPong is paused and the radio stays in standby.               */
+static uint8_t config_mode = 0;
+
+/* ─── String command receive buffer (from F407 via USART1) ──────────────── */
+#define CMD_BUF_LEN  16U
+static char     cmd_buf[CMD_BUF_LEN];
+static uint32_t cmd_idx = 0;
 
 /* ─── Debug UART ─────────────────────────────────────────────────────────── */
 static void MX_USART1_UART_Init(void)
@@ -86,6 +95,47 @@ static void DBG_Printf(const char *fmt, ...)
     DBG_Print(buf);
 }
 
+/* ─── Radio param helpers ─────────────────────────────────────────────────── */
+static uint16_t bw_to_khz(uint8_t bw)
+{
+    if (bw == 5) return 250;
+    if (bw == 6) return 500;
+    return 125; /* bw == 4 */
+}
+
+static const char* cr_to_str(uint8_t cr)
+{
+    switch(cr) {
+        case 2: return "4/6";
+        case 3: return "4/7";
+        case 4: return "4/8";
+        default: return "4/5";
+    }
+}
+
+/* ─── Build TX packet ─────────────────────────────────────────────────────── */
+static void Build_PingPacket(void)
+{
+    TxLen = (uint8_t)snprintf((char*)TxPacket, sizeof(TxPacket),
+        "$I AM BATMAN,%lu,SF%d,%dkHz,CR%s,%08lX%08lX%08lX;CRC1",
+        (unsigned long)Radio_GetCurrentFreq(),
+        (int)Radio_GetCurrentSf(),
+        (int)bw_to_khz(Radio_GetCurrentBw()),
+        cr_to_str(Radio_GetCurrentCr()),
+        (unsigned long)HAL_GetUIDw2(), (unsigned long)HAL_GetUIDw1(), (unsigned long)HAL_GetUIDw0());
+}
+
+static void Build_PongPacket(void)
+{
+    TxLen = (uint8_t)snprintf((char*)TxPacket, sizeof(TxPacket),
+        "$I AM IRONMAN,%lu,SF%d,%dkHz,CR%s,%08lX%08lX%08lX;CRC1",
+        (unsigned long)Radio_GetCurrentFreq(),
+        (int)Radio_GetCurrentSf(),
+        (int)bw_to_khz(Radio_GetCurrentBw()),
+        cr_to_str(Radio_GetCurrentCr()),
+        (unsigned long)HAL_GetUIDw2(), (unsigned long)HAL_GetUIDw1(), (unsigned long)HAL_GetUIDw0());
+}
+
 /* ─── Read received buffer from radio ───────────────────────────────────── */
 static void ReadRxPayload(void)
 {
@@ -110,18 +160,20 @@ void PingPong_Init(void)
     DBG_Print(" LoRa PingPong — Booting...\r\n");
     DBG_Print(" UART debug initialized on PB6/PB7.\r\n");
     DBG_Print(" Initializing LoRa Radio...\r\n");
+    DBG_Print(" >> CP1: UART OK <<\r\n");
+    HAL_Delay(200);
 
     Radio_Init();
 
+    DBG_Print(" >> CP2: Radio OK <<\r\n");
     DBG_Print(" LoRa Radio initialized successfully!\r\n");
 #ifdef MASTER_BOARD
     DBG_Print(" Role : MASTER (PING)\r\n");
 #else
     DBG_Print(" Role : SLAVE  (PONG)\r\n");
 #endif
-    DBG_Print(" Freq : 868000000 Hz\r\n");
-    DBG_Print(" SF   : 7\r\n");
-    DBG_Print(" BW   : 125 kHz\r\n");
+    DBG_Print(" Default Mode : 3 (Balanced General)\r\n");
+    DBG_Print(" Freq : 865000000 Hz\r\n");
     DBG_Print("=============================\r\n\r\n");
 
     AppState = APP_IDLE;
@@ -131,10 +183,163 @@ void PingPong_Process(void)
 {
     static uint32_t last_heartbeat = 0;
     static uint32_t state_time = 0;
+    static uint8_t mode_switch_pending = 0;
+    static uint32_t mode_switch_time = 0;
     if (HAL_GetTick() - last_heartbeat > 2000)
     {
         last_heartbeat = HAL_GetTick();
         DBG_Print("=== UART Heartbeat: PB6/PB7 @ 115200 Baud ===\r\n");
+    }
+
+    /* ─── UART command receive (F407 → LoRa-E5 via USART1) ───────────────── */
+    /* Supported bytes / strings:
+     *   '1'...'7'  → Radio_ApplyMode(n)  (single-byte shortcut)
+     *   "CFG\n"    → Enter config mode (radio standby, PingPong paused)
+     *   "START\n"  → Exit config mode  (resume PingPong)
+     *   "STOP\n"   → Halt PingPong     (radio idle, stay halted)
+     *   "STATUS\n" → Print radio params
+     */
+    USART_TypeDef *uart = huart1.Instance;
+    uint32_t isr = uart->ISR;
+
+    /* Clear overrun */
+    if (isr & USART_ISR_ORE)
+    {
+        uart->ICR = USART_ICR_ORECF;
+    }
+
+    if (isr & USART_ISR_RXNE_RXFNE)
+    {
+        uint8_t rxb = (uint8_t)(uart->RDR & 0xFF);
+        DBG_Printf("[CMD-RX] 0x%02X ('%c')\r\n",
+                   rxb, (rxb >= 32 && rxb <= 126) ? rxb : '.');
+
+        /* ── Single-byte shortcut '1'–'8' ───────────────────────── */
+        if (rxb >= '1' && rxb <= '8')
+        {
+            if (rxb == '8')
+            {
+                DBG_Printf("\r\n=== UART Settings ===\r\n"
+                           "  BaudRate   : %lu\r\n"
+                           "  WordLength : 8B\r\n"
+                           "  StopBits   : 1\r\n"
+                           "  Parity     : NONE\r\n"
+                           "  HwFlowCtl  : NONE\r\n"
+                           "=====================\r\n",
+                           (unsigned long)huart1.Init.BaudRate);
+                cmd_idx = 0; /* reset string buffer */
+            }
+            else
+            {
+                uint8_t mode = rxb - '0';
+                static const char *mode_names[] = {
+                    "",
+                    "1: Ultra Long Range",
+                    "2: Fast Data",
+                    "3: Balanced General",
+                    "4: Indoor Penetration",
+                    "5: Low Power Battery",
+                    "6: High Noise Environment",
+                    "7: Sensor Streaming"
+                };
+                DBG_Printf("\r\n=== Switching to Mode %s ===\r\n", mode_names[mode]);
+                Radio_ApplyMode(mode);
+                /* Park state machine for 1 s so both sides resync */
+                AppState = APP_WAIT;
+                mode_switch_pending = 1;
+                mode_switch_time = HAL_GetTick();
+                DBG_Print("[MODE] Radio reconfigured. Waiting 1s for remote to sync...\r\n");
+                cmd_idx = 0; /* reset string buffer */
+            }
+        }
+        /* ── Multi-byte string command (terminated by '\n' or '\r') ──────── */
+        else if (rxb == '\n' || rxb == '\r')
+        {
+            if (cmd_idx > 0)
+            {
+                cmd_buf[cmd_idx] = '\0';
+                cmd_idx = 0;
+
+                /* ─ CFG: enter config/standby mode ─────────────────────────── */
+                if (strcmp(cmd_buf, "CFG") == 0)
+                {
+                    config_mode = 1;
+                    AppState    = APP_WAIT; /* stop ongoing TX/RX */
+                    Radio_Sleep();          /* park the radio     */
+                    DBG_Print("\r\n[CFG] Config mode ENTERED. Radio in standby.\r\n"
+                              "[CFG] Send 1-7 to change mode, then 'START' to resume.\r\n");
+                }
+                /* ─ START: exit config mode, resume PingPong ──────────────── */
+                else if (strcmp(cmd_buf, "START") == 0)
+                {
+                    config_mode = 0;
+                    Radio_Config(); /* re-arm with current params */
+                    AppState = APP_IDLE;
+                    DBG_Print("[CFG] Config mode EXITED. PingPong resuming.\r\n");
+                }
+                /* ─ STOP: halt PingPong, keep radio idle ─────────────────── */
+                else if (strcmp(cmd_buf, "STOP") == 0)
+                {
+                    config_mode = 1;
+                    AppState = APP_WAIT;
+                    Radio_Sleep();
+                    DBG_Print("[CFG] PingPong STOPPED. Send START to resume.\r\n");
+                }
+                /* ─ STATUS: print current radio parameters ────────────────── */
+                else if (strcmp(cmd_buf, "STATUS") == 0)
+                {
+                    static const char *bw_str[] = {"125", "250", "500"};
+                    uint8_t bw = Radio_GetCurrentBw();
+                    const char *bw_s = (bw == 5) ? "250" : (bw == 6) ? "500" : "125";
+                    DBG_Printf("\r\n=== LoRa-E5 Radio Status ===\r\n"
+                               "  Freq   : %lu Hz\r\n"
+                               "  SF     : %d\r\n"
+                               "  BW     : %s kHz\r\n"
+                               "  CR     : 4/%d\r\n"
+                               "  TxPow  : %d dBm\r\n"
+                               "  Config : %s\r\n"
+                               "===========================\r\n",
+                               (unsigned long)Radio_GetCurrentFreq(),
+                               (int)Radio_GetCurrentSf(),
+                               bw_s,
+                               (int)Radio_GetCurrentCr() + 4,
+                               (int)Radio_GetCurrentTxPow(),
+                               config_mode ? "STANDBY" : "ACTIVE");
+                    (void)bw_str; /* suppress unused warning */
+                }
+                else
+                {
+                    DBG_Printf("[CMD] Unknown string cmd: '%s'\r\n", cmd_buf);
+                }
+            }
+        }
+        /* ── Accumulate printable chars into string buffer ──────────────── */
+        else if (rxb >= 32 && rxb <= 126)
+        {
+            if (cmd_idx < CMD_BUF_LEN - 1U)
+            {
+                cmd_buf[cmd_idx++] = (char)rxb;
+                DBG_Printf("%c", (char)rxb); /* echo character back */
+            }
+            else
+            {
+                cmd_idx = 0; /* overflow — reset */
+            }
+        }
+    }
+
+    /* If we are in config mode, skip the rest of the state machine */
+    if (config_mode)
+    {
+        return;
+    }
+
+    /* After mode switch: wait 1s so both sides finish reconfiguring */
+    if (mode_switch_pending && (HAL_GetTick() - mode_switch_time >= 1000))
+    {
+        mode_switch_pending = 0;
+        DBG_Print("[MODE] Sync done. Restarting communication.\r\n");
+        AppState = APP_IDLE;
     }
 
     switch (AppState)
@@ -143,9 +348,10 @@ void PingPong_Process(void)
     case APP_IDLE:
 #ifdef MASTER_BOARD
         /* Master sends PING first */
+        Build_PingPacket();
         Radio_SetTxConfig();
-        DBG_Print("[TX] Sending PING...\r\n");
-        Radio_Send((uint8_t *)PingMsg, sizeof(PingMsg));
+        DBG_Printf("[TX] Sending: %.*s\r\n", TxLen, TxPacket);
+        Radio_Send(TxPacket, TxLen);
         state_time = HAL_GetTick();
         AppState = APP_TX;
 #else
@@ -168,7 +374,7 @@ void PingPong_Process(void)
             state_time = HAL_GetTick();
             AppState = APP_RX;
         }
-        else if (RadioState == RADIO_TX_TIMEOUT || (HAL_GetTick() - state_time > 2000))
+        else if (RadioState == RADIO_TX_TIMEOUT || (HAL_GetTick() - state_time > 5000))
         {
             DBG_Print("[TX] TIMEOUT! Retrying...\r\n");
             AppState = APP_IDLE;
@@ -182,14 +388,15 @@ void PingPong_Process(void)
             ReadRxPayload();
 
 #ifdef MASTER_BOARD
-            /* Master expects "PONG" */
-            if ((RxSize == sizeof(PongMsg)) &&
-                (memcmp(RxBuffer, PongMsg, sizeof(PongMsg)) == 0))
+            /* Master expects packet starting with "$I AM IRONMAN" */
+            if (RxSize > 0 && strncmp((char*)RxBuffer, "$I AM IRONMAN", 13) == 0)
             {
-                DBG_Printf("[RX] PONG received!  RSSI=%d dBm  SNR=%d dB\r\n",
+                RxBuffer[RxSize] = '\0'; /* null-terminate for printing */
+                DBG_Printf("[RX] Received: %s\r\n", (char*)RxBuffer);
+                DBG_Printf("[RX] RSSI=%d dBm  SNR=%d dB\r\n",
                            (int)Radio_GetLastRssi(), (int)Radio_GetLastSnr());
-                HAL_Delay(500);           /* brief pause before next PING */
-                AppState = APP_IDLE;      /* → send another PING           */
+                HAL_Delay(500);
+                AppState = APP_IDLE;
             }
             else
             {
@@ -197,15 +404,18 @@ void PingPong_Process(void)
                 Radio_Rx(RX_TIMEOUT_VALUE);
             }
 #else
-            /* Slave expects "PING" */
-            if ((RxSize == sizeof(PingMsg)) &&
-                (memcmp(RxBuffer, PingMsg, sizeof(PingMsg)) == 0))
+            /* Slave expects packet starting with "$I AM BATMAN" */
+            if (RxSize > 0 && strncmp((char*)RxBuffer, "$I AM BATMAN", 12) == 0)
             {
-                DBG_Printf("[RX] PING received!  RSSI=%d dBm  SNR=%d dB\r\n",
+                RxBuffer[RxSize] = '\0'; /* null-terminate for printing */
+                DBG_Printf("[RX] Received: %s\r\n", (char*)RxBuffer);
+                DBG_Printf("[RX] RSSI=%d dBm  SNR=%d dB\r\n",
                            (int)Radio_GetLastRssi(), (int)Radio_GetLastSnr());
-                DBG_Print("[TX] Sending PONG...\r\n");
+                Build_PongPacket();
+                DBG_Printf("[TX] Sending: %.*s\r\n", TxLen, TxPacket);
                 Radio_SetTxConfig();
-                Radio_Send((uint8_t *)PongMsg, sizeof(PongMsg));
+                Radio_Send(TxPacket, TxLen);
+                state_time = HAL_GetTick();
                 AppState = APP_TX;
             }
             else

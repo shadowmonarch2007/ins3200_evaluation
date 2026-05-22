@@ -22,7 +22,6 @@ extern "C" {
  * Leave undefined (or comment out) for the board that replies with PONG.
  */
 /* #define MASTER_BOARD */   /* Controlled via compiler -DMASTER_BOARD flag only */
-
 /* ─── LoRa Settings (Defaults moved to subghz_phy.c) ─────────────────────── */
 #define LORA_PREAMBLE_LENGTH       8         /* Same for Tx and Rx */
 #define LORA_FIX_LENGTH_PAYLOAD    0         /* Variable    */
