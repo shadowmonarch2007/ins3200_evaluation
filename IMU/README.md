@@ -83,7 +83,7 @@ STM32_Programmer_CLI -c port=SWD -w Debug/IMU.elf -rst
 
 ---
 
-## 📊 Data Format
+##  Data Format
 
 The system output is optimized for both human readability and machine parsing:
 
